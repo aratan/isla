@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Isla · Three.js WebGPU</title>
+  <link rel="icon" href="data:," />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1524; }
+    canvas { display: block; }
+    #loading {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      font: 14px/1.4 system-ui, sans-serif; letter-spacing: 0.18em;
+      color: #dff5f2; text-transform: uppercase; pointer-events: none;
+      transition: opacity 0.8s ease;
+    }
+    #loading.hidden { opacity: 0; }
+    #ui {
+      position: fixed; left: 16px; bottom: 16px; display: flex; flex-wrap: wrap;
+      align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px;
+      background: rgba(8, 18, 30, 0.55); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font: 12px/1 system-ui, sans-serif; color: #dff5f2;
+    }
+    #ui button {
+      font: inherit; color: inherit; cursor: pointer; padding: 6px 11px;
+      border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    #ui button:hover { background: rgba(255, 255, 255, 0.16); }
+    #ui label { display: flex; align-items: center; gap: 6px; }
+    #time-slider { width: 120px; accent-color: #7fe3d4; }
+    #tv-panel {
+      position: fixed; right: 16px; bottom: 76px; width: min(440px, 48vw);
+      display: none; flex-direction: column; gap: 6px; padding: 8px;
+      border-radius: 14px; background: rgba(8, 18, 30, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      font: 12px/1 system-ui, sans-serif; color: #dff5f2;
+    }
+    #tv-panel.visible { display: flex; }
+    #tv-screen { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
+    #tv-screen iframe { width: 100%; height: 100%; border: 0; display: block; }
+    #tv-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #tv-controls button {
+      font: inherit; color: inherit; cursor: pointer; padding: 6px 11px;
+      border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    #tv-controls button:hover { background: rgba(255, 255, 255, 0.16); }
+    #tv-close { margin-left: auto; }
+    #woman-panel {
+      position: fixed; left: 16px; top: 16px; width: min(320px, 60vw);
+      display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+      border-radius: 14px; background: rgba(8, 18, 30, 0.62); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font: 12px/1.35 system-ui, sans-serif; color: #dff5f2;
+    }
+    #woman-status { opacity: 0.85; }
+    #woman-say { min-height: 2.7em; color: #ffe9c4; }
+    #woman-row { display: flex; gap: 6px; }
+    #woman-input {
+      flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px;
+      border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    #woman-panel button {
+      font: inherit; color: inherit; cursor: pointer; padding: 6px 11px;
+      border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    #woman-panel button:hover { background: rgba(255, 255, 255, 0.16); }
+    #btn-talk.listening { background: rgba(255, 90, 90, 0.4); border-color: #ff9a9a; }
+  </style>
+</head>
+<body>
+  <div id="loading">Generando isla…</div>
+  <div id="ui">
+    <button id="btn-pause" type="button">Pausa</button>
+    <label>Hora <input id="time-slider" type="range" min="0" max="1" step="0.001" value="0.16" /></label>
+    <button id="btn-sound" type="button">Sonido: sí</button>
+    <button id="btn-camera" type="button">Cámara: libre</button>
+    <button id="btn-house" type="button">Casa: cerrada</button>
+    <button id="btn-church" type="button">Iglesia: entrar</button>
+    <button id="btn-pool" type="button">Charco: salpicar</button>
+    <button id="btn-enter-house" type="button">Casa: entrar</button>
+    <button id="btn-enter-lighthouse" type="button">Faro: entrar</button>
+    <button id="btn-tv" type="button">TV: ver</button>
+  </div>
+  <div id="woman-panel">
+    <div id="woman-status">Mujer: cargando…</div>
+    <div id="woman-say"></div>
+    <div id="woman-row">
+      <button id="btn-talk" type="button">🎤 Hablar</button>
+      <input id="woman-input" type="text" placeholder="Escríbele algo…" />
+      <button id="woman-send" type="button">Enviar</button>
+    </div>
+    <div id="woman-status-2" style="opacity:.6">Qwen4 local · PolyStrata · MCP local</div>
+  </div>
+  <div id="tv-panel">
+    <div id="tv-screen"></div>
+    <div id="tv-controls">
+      <button id="tv-play" type="button">▶ Reproducir</button>
+      <button id="tv-back" type="button">⏪ −10 s</button>
+      <button id="tv-fwd" type="button">⏩ +10 s</button>
+      <button id="tv-close" type="button">✕ Cerrar</button>
+    </div>
+  </div>
+  <script>
+    function showError(msg) {
+      const el = document.getElementById('loading');
+      if (!el) return;
+      el.classList.remove('hidden');
+      el.style.pointerEvents = 'auto';
+      el.style.textTransform = 'none';
+      el.style.letterSpacing = '0';
+      el.style.padding = '24px';
+      el.style.textAlign = 'center';
+      el.textContent = 'Error al cargar la isla: ' + msg;
+    }
+    addEventListener('error', (e) => showError(e.message || String(e.error || 'recurso no cargado')));
+    addEventListener('unhandledrejection', (e) => showError(String(e.reason?.message || e.reason)));
+  </script>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
