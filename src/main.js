@@ -130,13 +130,15 @@ if (director.lighthouse) {
 }
 const collision = new CollisionWorld(director.terrain, obstacles, { seaLevel: config.water.seaLevel, islandRadius: config.terrain.islandRadius });
 
-// --- Player physics: gravity + wall collision for the camera rig ---
+// --- Player physics: gravity + wall collision for the camera ---
+// The camera is the body: its feet live in `player` (camera.y = feet + eyeHeight).
+// The orbit target follows the camera so the view keeps its angle.
 const player = new PlayerPhysics(collision, { eyeHeight: 1.7 });
 const PLAYER_SPEED = 20;
-// Player rig: feet position lives in `player`; the orbit target sits at eye height.
 const rig = controls.controls;
 let interiorMode = null; // null | 'house' | 'church' | 'lighthouse'
 let interiorFloorY = 0;
+let wasMoving = false;
 
 // Clamp a 2D point to the nearest of several axis-aligned rects [x0, x1, y0, y1].
 function clampToRects(x, z, rects) {
@@ -189,24 +191,43 @@ function playerGroundAt(x, z) {
     return director.terrain.heightAt(x, z);
 }
 
-// Enter a building: feet on its floor under the current orbit target.
+// Enter a building: put the eye one body height above its floor.
 function enterInterior(mode, floorY) {
     interiorMode = mode;
     interiorFloorY = floorY;
-    player.setPosition(rig.target.x, floorY, rig.target.z);
-    const dy = floorY + player.eyeHeight - rig.target.y;
-    rig.target.y += dy;
+    const dy = floorY + player.eyeHeight - camera.position.y;
     camera.position.y += dy;
+    rig.target.y += dy;
+    player.setPosition(camera.position.x, floorY, camera.position.z);
+    wasMoving = false;
 }
 
-// Back outside: rig keeps its saved view; gravity drops it onto the terrain.
+// Back outside: keep the restored view. Gravity acts again when the player moves.
 function exitInterior() {
     interiorMode = null;
-    player.setPosition(rig.target.x, rig.target.y - player.eyeHeight, rig.target.z);
+    wasMoving = false;
 }
 
-// Initial rig sync: feet under the starting target; gravity settles it.
-player.setPosition(rig.target.x, rig.target.y - player.eyeHeight, rig.target.z);
+// Start on the beach in front of the house, looking toward it.
+{
+    let spawnX = 0;
+    let spawnZ = 0;
+    if (director.house) {
+        const p = localToWorld(director.house, -0.1, 25);
+        spawnX = p.x;
+        spawnZ = p.z;
+    }
+    const gy = Math.max(director.terrain.heightAt(spawnX, spawnZ), config.water.seaLevel + 0.6);
+    camera.position.set(spawnX, gy + player.eyeHeight, spawnZ);
+    if (director.house) {
+        const look = localToWorld(director.house, -0.1, 2.5);
+        rig.target.set(look.x, camera.position.y - 0.9, look.z);
+    } else {
+        rig.target.set(0, camera.position.y - 0.9, 0);
+    }
+    rig.minDistance = 6;
+    player.setPosition(camera.position.x, camera.position.y - player.eyeHeight, camera.position.z);
+}
 
 // --- Woman character (3d-human-model) with local voice + Qwen4 brain ---
 const womanSpawnLocal = director.house ? localToWorld(director.house, 0.2, 6.6) : { x: 8, z: 8 };
@@ -487,46 +508,63 @@ engine.setAnimationLoop(() => {
     if (lighthouse) lighthouse.interiorLight.intensity = 9 + Math.sin(simTime * 6.1) * 1.2;
     woman.update(step, simTime);
 
-    // Player physics: keyboard movement with wall collision + gravity.
+    // Player physics: the camera itself walks with gravity, wall collision and
+    // terrain following. Gravity acts while a movement key is held (or jumping),
+    // so the free mouse orbit still works when idle.
     const nav = controls.getNavInput();
-    let mx = 0;
-    let mz = 0;
-    if ((nav.forward || nav.strafe) && step > 0) {
+    const moving = Boolean(nav.forward || nav.strafe || nav.jump);
+    if (moving && step > 0) {
+        if (!wasMoving) {
+            // Re-sync the feet from the current camera (orbit may have moved it).
+            player.setPosition(camera.position.x, camera.position.y - player.eyeHeight, camera.position.z);
+        }
         const axes = controls.getViewAxes();
         const move = new THREE.Vector3()
             .addScaledVector(axes.forward, nav.forward)
             .addScaledVector(axes.side, nav.strafe);
+        let mx = 0;
+        let mz = 0;
         if (move.lengthSq() > 0) {
             move.normalize().multiplyScalar(PLAYER_SPEED * step);
             mx = move.x;
             mz = move.z;
         }
-    }
-    const d = player.step(step, {
-        moveX: mx,
-        moveZ: mz,
-        jump: nav.jump,
-        groundAt: playerGroundAt,
-        collide: interiorMode === null,
-        bounds: interiorMode ? (x, z) => clampInterior(interiorMode, x, z) : null,
-    });
-    if (d.dx || d.dy || d.dz) {
+        const d = player.step(step, {
+            moveX: mx,
+            moveZ: mz,
+            jump: nav.jump,
+            groundAt: playerGroundAt,
+            collide: interiorMode === null,
+            bounds: interiorMode ? (x, z) => clampInterior(interiorMode, x, z) : null,
+        });
         camera.position.x += d.dx;
         camera.position.y += d.dy;
         camera.position.z += d.dz;
         rig.target.x += d.dx;
         rig.target.y += d.dy;
         rig.target.z += d.dz;
+        wasMoving = true;
+    } else {
+        wasMoving = false;
     }
     controls.update(step);
-    // The camera itself also collides with walls low enough to hit and never
-    // sinks under the terrain outside the buildings.
+    // Collisions for the camera and its look target.
     if (interiorMode === null) {
+        const tr = collision.resolve(rig.target.x, rig.target.z, 0.3, rig.target.y);
+        rig.target.x = tr.x;
+        rig.target.z = tr.z;
         const cr = collision.resolve(camera.position.x, camera.position.z, 0.35, camera.position.y);
         camera.position.x = cr.x;
         camera.position.z = cr.z;
-        const minCamY = director.terrain.heightAt(camera.position.x, camera.position.z) + 0.6;
+        const minCamY = director.terrain.heightAt(camera.position.x, camera.position.z) + 0.5;
         if (camera.position.y < minCamY) camera.position.y = minCamY;
+    } else {
+        const tb = clampInterior(interiorMode, rig.target.x, rig.target.z);
+        rig.target.x = tb.x;
+        rig.target.z = tb.z;
+        const cb = clampInterior(interiorMode, camera.position.x, camera.position.z);
+        camera.position.x = cb.x;
+        camera.position.z = cb.z;
     }
     ui.setTime(director.currentPhase());
     renderGraph.render();

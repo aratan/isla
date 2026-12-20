@@ -130,8 +130,8 @@ export class WomanAvatar {
             if (b.LeftForeArm) b.LeftForeArm.rotation.x = R.LeftForeArm.x - 0.25 - Math.max(0, -s) * 0.2;
             if (b.RightForeArm) b.RightForeArm.rotation.x = R.RightForeArm.x - 0.25 - Math.max(0, s) * 0.2;
             if (b.Spine) b.Spine.rotation.x = R.Spine.x + 0.05;
-            if (b.Hips) b.Hips.rotation.y = R.Hips.rotation.y + s * 0.08;
-            if (b.Head) b.Head.rotation.y = R.Head.rotation.y + c * 0.05;
+            if (b.Hips) b.Hips.rotation.y = R.Hips.y + s * 0.08;
+            if (b.Head) b.Head.rotation.y = R.Head.y + c * 0.05;
             if (talking) {
                 if (b.Head) b.Head.rotation.x = R.Head.x + Math.sin(t * 5.2) * 0.06;
             }
